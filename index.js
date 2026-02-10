@@ -1,7 +1,7 @@
 'use strict';
 
 const chalk = require('chalk');
-const { join } = require('path');
+const { join, dirname, basename } = require('path');
 const { rename, readdir, rm, readFile, writeFile, unlink } = require('fs/promises');
 const replace = require('replace');
 const sh = require('spawn-please');
@@ -68,6 +68,7 @@ async function loadBoilerplateArguments(boilerplatePath) {
 module.exports = async function createOc({
   componentName,
   remoteOriginOfRepo = REMOTE_REPO,
+  branch = 'main',
   logger = emptyLogger,
   cwd = process.cwd()
 }) {
@@ -95,7 +96,7 @@ module.exports = async function createOc({
   const boilerplatePath = join(cwd, TEMPLATE_STR);
 
   logger.log(`Creating a new OC in ${chalk.green(componentPath)}`);
-  await sh('git', ['clone', remoteOriginOfRepo], { cwd });
+  await sh('git', ['clone', '--branch', branch, remoteOriginOfRepo], { cwd });
 
   // Load arguments and messages from cloned boilerplate and prompt user
   const { arguments: boilerplateArguments, messages: boilerplateMessages } =
@@ -153,7 +154,7 @@ const renameFilesAndFolders = async (dirPath, componentName) => {
   const dirs = [];
 
   for (const dirent of paths) {
-    let currentPath = join(dirPath, dirent.name);
+    const currentPath = join(dirPath, dirent.name);
     let newPath = null;
 
     if (dirent.name.includes(TEMPLATE_STR)) {
@@ -207,8 +208,8 @@ const processConditionalFiles = async (dirPath, templateData) => {
 const IGNORED_DIRS = ['node_modules', '.git'];
 
 /**
- * Recursively processes all .ejs files in a directory.
- * For each .ejs file: renders with templateData, saves to new file without .ejs extension, removes original.
+ * Recursively processes all *.ejs.* files in a directory.
+ * For each *.ejs.* file: renders with templateData, saves to new file without the .ejs segment, removes original.
  */
 const processEjsTemplates = async (dirPath, templateData) => {
   const paths = await readdir(dirPath, { withFileTypes: true });
@@ -223,25 +224,27 @@ const processEjsTemplates = async (dirPath, templateData) => {
         continue;
       }
       promises.push(processEjsTemplates(currentPath, templateData));
-    } else if (dirent.isFile() && dirent.name.endsWith('.ejs')) {
-      // Process .ejs file
+    } else if (dirent.isFile() && dirent.name.includes('.ejs.')) {
+      // Process *.ejs.* file
       promises.push(processEjsFile(currentPath, templateData));
     }
-    // Skip non-.ejs files
+    // Skip non-*.ejs.* files
   }
 
   return Promise.all(promises);
 };
 
 /**
- * Processes a single .ejs file: renders it, saves to new file without .ejs extension, removes original.
+ * Processes a single *.ejs.* file: renders it, saves to new file without the .ejs segment, removes original.
  */
 const processEjsFile = async (filePath, templateData) => {
   const content = await readFile(filePath, 'utf8');
   const rendered = ejs.render(content, templateData);
 
-  // Remove .ejs extension to get the new file path
-  const newFilePath = filePath.slice(0, -4); // removes '.ejs'
+  const dirPath = dirname(filePath);
+  const fileName = basename(filePath);
+  const newFileName = fileName.replace('.ejs.', '.');
+  const newFilePath = join(dirPath, newFileName);
 
   await writeFile(newFilePath, rendered, 'utf8');
   await unlink(filePath);
